@@ -44,6 +44,7 @@ Primary flows:
   - Equal split distributes remainder minor units deterministically.
   - Exact split requires participant amounts to total the expense amount.
   - Payer may or may not be a participant.
+  - Existing expenses can be edited using the same validation rules as creation.
   - Expenses can be deleted.
 
 - Balances:
@@ -62,6 +63,11 @@ Primary flows:
   - Import validates schema version, currency, references, duplicate IDs, and split totals.
   - Import shows a preview before replacing current local data.
   - Import failure must present a user-readable error.
+
+- PDF:
+  - Generate a client-side report without sending ledger data to a server.
+  - Include summary totals, per-person balances, expense payer/share breakdowns, recorded payments, and final settlement instructions.
+  - Support automatic pagination for longer ledgers.
 
 ## UX Requirements
 - Mobile is the primary viewport.

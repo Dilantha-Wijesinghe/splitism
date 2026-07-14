@@ -3,10 +3,12 @@
 import {
   ArrowDownToLine,
   ArrowRight,
-  ArrowUpFromLine,
   Calculator,
   CircleDollarSign,
   Download,
+  FileText,
+  Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -15,7 +17,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectItem } from "@/components/ui/select";
@@ -25,8 +27,8 @@ import {
   buildEqualSplits,
   calculateBalances,
   calculateSettlements,
-  canRemovePerson,
   createEmptyLedger,
+  getPersonReferences,
   getTotalSpent,
   normalizeName,
   sumPayments,
@@ -36,7 +38,7 @@ import {
   validatePayment,
   validatePersonName
 } from "@/lib/ledger";
-import { formatMinor, parseMoneyToMinor } from "@/lib/money";
+import { formatMinor, minorToInput, parseMoneyToMinor } from "@/lib/money";
 import { clearLedgerStorage, loadLedger, saveLedger } from "@/lib/storage";
 import type { Expense, Ledger, Payment, Person, SplitMode } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -83,6 +85,9 @@ export function SplitismApp() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [focusedPaymentId, setFocusedPaymentId] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const peopleById = useMemo(
@@ -116,7 +121,7 @@ export function SplitismApp() {
     updateLedger((current) => ({ ...current, currency }));
   }
 
-  function handleExport() {
+  function handleCsvExport() {
     const csv = exportLedgerToCsv(ledger);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -126,6 +131,47 @@ export function SplitismApp() {
     anchor.click();
     URL.revokeObjectURL(url);
     setNotice("CSV exported.");
+  }
+
+  async function handlePdfExport() {
+    if (isExportingPdf || !hydrated) return;
+
+    setIsExportingPdf(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const { downloadLedgerPdf } = await import("@/lib/pdf");
+      downloadLedgerPdf(ledger);
+      setNotice("PDF report downloaded.");
+    } catch (pdfError) {
+      setError(
+        pdfError instanceof Error
+          ? `PDF export failed: ${pdfError.message}`
+          : "PDF export failed. Please try again."
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }
+
+  function navigateToView(nextView: View) {
+    if (nextView !== "activity") {
+      setEditingExpenseId(null);
+      setFocusedPaymentId(null);
+    }
+    setView(nextView);
+  }
+
+  function openExpenseEditor(expenseId: string) {
+    setEditingExpenseId(expenseId);
+    setFocusedPaymentId(null);
+    setView("activity");
+  }
+
+  function reviewPayment(paymentId: string) {
+    setEditingExpenseId(null);
+    setFocusedPaymentId(paymentId);
+    setView("activity");
   }
 
   async function handleImport(file: File | undefined) {
@@ -209,11 +255,17 @@ export function SplitismApp() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={handleExport}
-              title="Export CSV"
+              onClick={handlePdfExport}
+              title="Download PDF report"
+              aria-label="Download PDF report"
+              disabled={!hydrated || isExportingPdf}
               className="h-9 w-9"
             >
-              <Download className="h-4 w-4" />
+              {isExportingPdf ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FileText className="h-4 w-4" />
+              )}
             </Button>
           </div>
         </header>
@@ -241,7 +293,7 @@ export function SplitismApp() {
                 key={item.id}
                 item={item}
                 active={view === item.id}
-                onClick={() => setView(item.id)}
+                onClick={() => navigateToView(item.id)}
               />
             ))}
           </nav>
@@ -254,8 +306,8 @@ export function SplitismApp() {
                 settlements={settlements}
                 peopleById={peopleById}
                 totalSpent={totalSpent}
-                onAddActivity={() => setView("activity")}
-                onAddPeople={() => setView("people")}
+                onAddActivity={() => navigateToView("activity")}
+                onAddPeople={() => navigateToView("people")}
               />
             )}
             {view === "activity" && (
@@ -263,17 +315,30 @@ export function SplitismApp() {
                 ledger={ledger}
                 peopleById={peopleById}
                 updateLedger={updateLedger}
+                editingExpenseId={editingExpenseId}
+                focusedPaymentId={focusedPaymentId}
+                onEditExpense={openExpenseEditor}
+                onCancelEdit={() => setEditingExpenseId(null)}
+                onClearFocusedPayment={() => setFocusedPaymentId(null)}
               />
             )}
             {view === "people" && (
-              <PeopleView ledger={ledger} updateLedger={updateLedger} />
+              <PeopleView
+                ledger={ledger}
+                updateLedger={updateLedger}
+                onEditExpense={openExpenseEditor}
+                onReviewPayment={reviewPayment}
+              />
             )}
             {view === "data" && (
               <DataView
                 ledger={ledger}
                 importPreview={importPreview}
                 fileInputRef={fileInputRef}
-                onExport={handleExport}
+                onCsvExport={handleCsvExport}
+                onPdfExport={handlePdfExport}
+                isExportingPdf={isExportingPdf}
+                pdfDisabled={!hydrated}
                 onImport={handleImport}
                 onConfirmImport={confirmImport}
                 onCancelImport={() => setImportPreview(null)}
@@ -295,7 +360,7 @@ export function SplitismApp() {
               key={item.id}
               item={item}
               active={view === item.id}
-              onClick={() => setView(item.id)}
+              onClick={() => navigateToView(item.id)}
               compact
             />
           ))}
@@ -680,19 +745,51 @@ function BalanceStatus({
 function ActivityView({
   ledger,
   peopleById,
-  updateLedger
+  updateLedger,
+  editingExpenseId,
+  focusedPaymentId,
+  onEditExpense,
+  onCancelEdit,
+  onClearFocusedPayment
 }: {
   ledger: Ledger;
   peopleById: Map<string, Person>;
   updateLedger: (updater: (current: Ledger) => Ledger) => void;
+  editingExpenseId: string | null;
+  focusedPaymentId: string | null;
+  onEditExpense: (expenseId: string) => void;
+  onCancelEdit: () => void;
+  onClearFocusedPayment: () => void;
 }) {
   const [mode, setMode] = useState<ActivityMode>("expense");
+  const formCardRef = useRef<HTMLDivElement>(null);
+  const editingExpense = editingExpenseId
+    ? ledger.expenses.find((expense) => expense.id === editingExpenseId)
+    : undefined;
+
+  useEffect(() => {
+    if (!editingExpenseId) return;
+    setMode("expense");
+    formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [editingExpenseId]);
+
+  useEffect(() => {
+    if (!focusedPaymentId) return;
+    setMode("payment");
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .getElementById(`activity-${focusedPaymentId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusedPaymentId]);
 
   function deleteExpense(expenseId: string) {
     updateLedger((current) => ({
       ...current,
       expenses: current.expenses.filter((e) => e.id !== expenseId)
     }));
+    if (editingExpenseId === expenseId) onCancelEdit();
   }
 
   function deletePayment(paymentId: string) {
@@ -700,14 +797,16 @@ function ActivityView({
       ...current,
       payments: current.payments.filter((p) => p.id !== paymentId)
     }));
+    if (focusedPaymentId === paymentId) onClearFocusedPayment();
   }
 
   const activityItems = useMemo(() => buildActivityItems(ledger), [ledger]);
 
   return (
     <div className="grid gap-4 xl:grid-cols-[400px_minmax(0,1fr)]">
-      <Card>
-        <CardHeader className="pb-3">
+      <div ref={formCardRef} className="scroll-mt-4">
+        <Card>
+          <CardHeader className="pb-3">
           {/* Expense / Payment segmented control */}
           <div
             className="flex rounded-md border border-border/60 bg-muted/60 p-1 gap-0.5"
@@ -715,7 +814,10 @@ function ActivityView({
           >
             <button
               type="button"
-              onClick={() => setMode("expense")}
+              onClick={() => {
+                setMode("expense");
+                onClearFocusedPayment();
+              }}
               className={cn(
                 "flex-1 rounded-sm py-2 text-sm font-medium transition-all duration-150 min-h-[40px]",
                 mode === "expense"
@@ -727,7 +829,10 @@ function ActivityView({
             </button>
             <button
               type="button"
-              onClick={() => setMode("payment")}
+              onClick={() => {
+                setMode("payment");
+                onCancelEdit();
+              }}
               className={cn(
                 "flex-1 rounded-sm py-2 text-sm font-medium transition-all duration-150 min-h-[40px]",
                 mode === "payment"
@@ -738,15 +843,22 @@ function ActivityView({
               Payment
             </button>
           </div>
-        </CardHeader>
-        <CardContent className="pt-0">
-          {mode === "expense" ? (
-            <ExpenseForm ledger={ledger} updateLedger={updateLedger} />
-          ) : (
-            <PaymentForm ledger={ledger} updateLedger={updateLedger} />
-          )}
-        </CardContent>
-      </Card>
+          </CardHeader>
+          <CardContent className="pt-0">
+            {mode === "expense" ? (
+              <ExpenseForm
+                key={editingExpense?.id ?? "new-expense"}
+                ledger={ledger}
+                updateLedger={updateLedger}
+                expense={editingExpense}
+                onCancelEdit={onCancelEdit}
+              />
+            ) : (
+              <PaymentForm ledger={ledger} updateLedger={updateLedger} />
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       <Card>
         <CardHeader className="pb-3">
@@ -772,22 +884,36 @@ function ActivityView({
                         ledger={ledger}
                         peopleById={peopleById}
                       />
-                      <Button
-                        aria-label={`Delete ${item.entry.description}`}
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => deleteExpense(item.entry.id)}
-                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          aria-label={`Edit ${item.entry.description}`}
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => onEditExpense(item.entry.id)}
+                          className="h-10 w-10 text-muted-foreground hover:text-primary"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          aria-label={`Delete ${item.entry.description}`}
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => deleteExpense(item.entry.id)}
+                          className="h-10 w-10 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 ) : (
                   <div
                     key={item.entry.id}
+                    id={`activity-${item.entry.id}`}
                     className={cn(
-                      "py-3 first:pt-0 last:pb-0 animate-list-item",
+                      "rounded-lg py-3 first:pt-0 last:pb-0 animate-list-item transition-shadow",
+                      focusedPaymentId === item.entry.id &&
+                        "ring-2 ring-primary/30 ring-offset-4 ring-offset-card",
                       `stagger-${(index % 4) + 1}`
                     )}
                   >
@@ -802,7 +928,7 @@ function ActivityView({
                         size="icon"
                         variant="ghost"
                         onClick={() => deletePayment(item.entry.id)}
-                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                        className="h-10 w-10 shrink-0 text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -820,20 +946,47 @@ function ActivityView({
 
 function ExpenseForm({
   ledger,
-  updateLedger
+  updateLedger,
+  expense,
+  onCancelEdit
 }: {
   ledger: Ledger;
   updateLedger: (updater: (current: Ledger) => Ledger) => void;
+  expense?: Expense;
+  onCancelEdit: () => void;
 }) {
-  const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [splitMode, setSplitMode] = useState<SplitMode>("equal");
-  const [participantIds, setParticipantIds] = useState<string[]>([]);
-  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>({});
-  const [payerMode, setPayerMode] = useState<"single" | "multiple">("single");
-  const [payerId, setPayerId] = useState("");
-  const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>({});
+  const isEditing = Boolean(expense);
+  const [description, setDescription] = useState(expense?.description ?? "");
+  const [amount, setAmount] = useState(() =>
+    expense ? minorToInput(expense.amountMinor, ledger.currency) : ""
+  );
+  const [date, setDate] = useState(
+    () => expense?.date ?? new Date().toISOString().slice(0, 10)
+  );
+  const [splitMode, setSplitMode] = useState<SplitMode>(expense?.splitMode ?? "equal");
+  const [participantIds, setParticipantIds] = useState<string[]>(
+    () => expense?.splits.map((split) => split.personId) ?? []
+  );
+  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      (expense?.splits ?? []).map((split) => [
+        split.personId,
+        minorToInput(split.amountMinor, ledger.currency)
+      ])
+    )
+  );
+  const [payerMode, setPayerMode] = useState<"single" | "multiple">(
+    expense && expense.payments.length > 1 ? "multiple" : "single"
+  );
+  const [payerId, setPayerId] = useState(expense?.payments[0]?.personId ?? "");
+  const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      (expense?.payments ?? []).map((payment) => [
+        payment.personId,
+        minorToInput(payment.amountMinor, ledger.currency)
+      ])
+    )
+  );
   const [formError, setFormError] = useState<string | null>(null);
 
   const amountMinor = useMemo(
@@ -895,7 +1048,7 @@ function ExpenseForm({
     setFormError(null);
   }
 
-  function addExpense() {
+  function saveExpense() {
     if (ledger.people.length < 1) {
       setFormError("Add at least one person first.");
       return;
@@ -937,18 +1090,18 @@ function ExpenseForm({
       return;
     }
 
-    const expense: Expense = {
-      id: createId("exp"),
+    const savedExpense: Expense = {
+      id: expense?.id ?? createId("exp"),
       description: description.trim(),
       amountMinor,
       payments,
       date,
-      createdAt: new Date().toISOString(),
+      createdAt: expense?.createdAt ?? new Date().toISOString(),
       splitMode,
       splits
     };
 
-    const validationErrors = validateExpense(expense, ledger.people);
+    const validationErrors = validateExpense(savedExpense, ledger.people);
     if (validationErrors.length > 0) {
       setFormError(validationErrors[0]);
       return;
@@ -956,13 +1109,31 @@ function ExpenseForm({
 
     updateLedger((current) => ({
       ...current,
-      expenses: [expense, ...current.expenses]
+      expenses: isEditing
+        ? current.expenses.map((currentExpense) =>
+            currentExpense.id === savedExpense.id ? savedExpense : currentExpense
+          )
+        : [savedExpense, ...current.expenses]
     }));
-    resetForm();
+    if (isEditing) {
+      onCancelEdit();
+    } else {
+      resetForm();
+    }
   }
 
   return (
     <div className="space-y-4">
+      {isEditing && (
+        <div className="rounded-lg border border-primary/20 bg-primary/6 px-3 py-2.5">
+          <div>
+            <p className="text-sm font-semibold text-primary">Editing expense</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Update the details below, then save your changes.
+            </p>
+          </div>
+        </div>
+      )}
       {formError && (
         <p
           aria-live="assertive"
@@ -1228,10 +1399,17 @@ function ExpenseForm({
         )}
       </div>
 
-      <Button className="w-full" onClick={addExpense}>
-        <Plus className="h-4 w-4" />
-        Add expense
-      </Button>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row">
+        {isEditing && (
+          <Button className="sm:w-auto" variant="outline" onClick={onCancelEdit}>
+            Cancel
+          </Button>
+        )}
+        <Button className="flex-1" onClick={saveExpense}>
+          {isEditing ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+          {isEditing ? "Save changes" : "Add expense"}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1379,13 +1557,23 @@ function PaymentForm({
 
 function PeopleView({
   ledger,
-  updateLedger
+  updateLedger,
+  onEditExpense,
+  onReviewPayment
 }: {
   ledger: Ledger;
   updateLedger: (updater: (current: Ledger) => Ledger) => void;
+  onEditExpense: (expenseId: string) => void;
+  onReviewPayment: (paymentId: string) => void;
 }) {
   const [name, setName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [blockedPersonId, setBlockedPersonId] = useState<string | null>(null);
+  const blockedPerson = ledger.people.find((person) => person.id === blockedPersonId);
+  const blockingReferences = useMemo(
+    () => (blockedPersonId ? getPersonReferences(blockedPersonId, ledger) : []),
+    [blockedPersonId, ledger]
+  );
 
   function addPerson() {
     const validationError = validatePersonName(name, ledger.people);
@@ -1407,11 +1595,14 @@ function PeopleView({
     }));
     setName("");
     setFormError(null);
+    setBlockedPersonId(null);
   }
 
   function removePerson(personId: string) {
-    if (!canRemovePerson(personId, ledger)) {
-      setFormError("Delete related expenses or payments before removing this person.");
+    const references = getPersonReferences(personId, ledger);
+    if (references.length > 0) {
+      setBlockedPersonId(personId);
+      setFormError(null);
       return;
     }
 
@@ -1419,6 +1610,8 @@ function PeopleView({
       ...current,
       people: current.people.filter((person) => person.id !== personId)
     }));
+    setBlockedPersonId(null);
+    setFormError(null);
   }
 
   return (
@@ -1462,34 +1655,93 @@ function PeopleView({
           ) : (
             <div className="divide-y">
               {ledger.people.map((person, index) => (
-                <div
-                  key={person.id}
-                  className={cn(
-                    "flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0 animate-list-item",
-                    `stagger-${(index % 4) + 1}`
-                  )}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={cn(
-                        "h-8 w-8 shrink-0 rounded-full flex items-center justify-center text-xs font-bold leading-none",
-                        getAvatarColor(person.name)
-                      )}
-                    >
-                      {getInitials(person.name)}
-                    </div>
-                    <p className="font-semibold text-sm truncate">{person.name}</p>
-                  </div>
-                  <Button
-                    aria-label={`Remove ${person.name}`}
-                    size="icon"
-                    variant="ghost"
-                    onClick={() => removePerson(person.id)}
-                    className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                <React.Fragment key={person.id}>
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-3 py-3 first:pt-0 animate-list-item",
+                      `stagger-${(index % 4) + 1}`
+                    )}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div
+                        className={cn(
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold leading-none",
+                          getAvatarColor(person.name)
+                        )}
+                      >
+                        {getInitials(person.name)}
+                      </div>
+                      <p className="truncate text-sm font-semibold">{person.name}</p>
+                    </div>
+                    <Button
+                      aria-label={`Remove ${person.name}`}
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => removePerson(person.id)}
+                      className="h-10 w-10 shrink-0 text-muted-foreground hover:text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+
+                  {blockedPersonId === person.id && blockedPerson && (
+                    <div
+                      className="mb-3 space-y-3 rounded-lg border border-accent/30 bg-accent/8 p-3"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold">
+                          {blockedPerson.name} is still used in this split
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                          Edit or delete these records first. Nothing has been removed.
+                        </p>
+                      </div>
+                      <div className="divide-y divide-border/60 rounded-md border border-border/60 bg-card/70 px-3">
+                        {blockingReferences.map((reference) => (
+                          <div
+                            key={`${reference.kind}-${reference.id}`}
+                            className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium">{reference.label}</p>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                {new Date(`${reference.date}T00:00:00`).toLocaleDateString()}
+                                {" · "}
+                                {reference.roles.join(" and ")}
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="w-full sm:w-auto"
+                              onClick={() =>
+                                reference.kind === "expense"
+                                  ? onEditExpense(reference.id)
+                                  : onReviewPayment(reference.id)
+                              }
+                            >
+                              {reference.kind === "expense" ? (
+                                <Pencil className="h-3.5 w-3.5" />
+                              ) : (
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              )}
+                              {reference.kind === "expense" ? "Edit" : "Review"}
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setBlockedPersonId(null)}
+                      >
+                        Dismiss
+                      </Button>
+                    </div>
+                  )}
+                </React.Fragment>
               ))}
             </div>
           )}
@@ -1503,7 +1755,10 @@ function DataView({
   ledger,
   importPreview,
   fileInputRef,
-  onExport,
+  onCsvExport,
+  onPdfExport,
+  isExportingPdf,
+  pdfDisabled,
   onImport,
   onConfirmImport,
   onCancelImport,
@@ -1512,7 +1767,10 @@ function DataView({
   ledger: Ledger;
   importPreview: ImportPreview | null;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
-  onExport: () => void;
+  onCsvExport: () => void;
+  onPdfExport: () => void;
+  isExportingPdf: boolean;
+  pdfDisabled: boolean;
   onImport: (file: File | undefined) => void;
   onConfirmImport: () => void;
   onCancelImport: () => void;
@@ -1533,12 +1791,25 @@ function DataView({
         </CardHeader>
         <CardContent className="space-y-4 pt-0">
           <p className="text-sm text-muted-foreground">
-            Download a CSV backup with {ledger.people.length} people,{" "}
-            {ledger.expenses.length} expenses, and {ledger.payments.length} payments.
+            Download a readable PDF report or a restorable CSV backup for the current
+            ledger: {ledger.people.length} people, {ledger.expenses.length} expenses,
+            and {ledger.payments.length} payments.
           </p>
-          <Button className="w-full" onClick={onExport}>
-            <ArrowUpFromLine className="h-4 w-4" />
-            Export CSV
+          <Button
+            className="w-full"
+            onClick={onPdfExport}
+            disabled={pdfDisabled || isExportingPdf}
+          >
+            {isExportingPdf ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <FileText className="h-4 w-4" />
+            )}
+            {isExportingPdf ? "Generating PDF…" : "Download PDF report"}
+          </Button>
+          <Button className="w-full" variant="outline" onClick={onCsvExport}>
+            <Download className="h-4 w-4" />
+            Export CSV backup
           </Button>
         </CardContent>
       </Card>

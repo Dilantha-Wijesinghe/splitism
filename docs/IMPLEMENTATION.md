@@ -7,6 +7,7 @@
 - Lucide React for icons.
 - Zod for saved-data and CSV validation.
 - Papa Parse for CSV encode/decode.
+- jsPDF and jsPDF-AutoTable for on-demand, client-side PDF reports.
 - Vitest for unit tests.
 
 ## Architecture
@@ -19,6 +20,8 @@
   - `money.ts`: currency formatting and minor-unit parsing.
   - `csv.ts`: versioned CSV export/import.
   - `storage.ts`: localStorage load/save with schema validation.
+  - `report.ts`: pure ledger-to-report projection for PDF output.
+  - `pdf.ts`: lazily loaded PDF layout and browser download.
 
 ## Data Model
 The app stores one `Ledger`:
@@ -87,7 +90,6 @@ Recommended manual checks:
 - Test mobile, tablet, and desktop layouts.
 
 ## Future Enhancements
-- Expense editing.
 - Multiple ledgers/groups.
 - Categories and notes.
 - Optional JSON export alongside CSV.

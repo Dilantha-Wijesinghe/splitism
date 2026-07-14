@@ -3,6 +3,7 @@ import {
   buildEqualSplits,
   calculateBalances,
   calculateSettlements,
+  getPersonReferences,
   getTotalSpent
 } from "@/lib/ledger";
 import type { Ledger } from "@/lib/types";
@@ -140,5 +141,55 @@ describe("ledger calculations", () => {
       { fromPersonId: "p2", toPersonId: "p1", amountMinor: 180000 },
       { fromPersonId: "p3", toPersonId: "p1", amountMinor: 120000 }
     ]);
+  });
+
+  it("describes every record that blocks a person from removal", () => {
+    const ledger: Ledger = {
+      ...baseLedger,
+      expenses: [
+        {
+          id: "e1",
+          description: "Dinner",
+          amountMinor: 9000,
+          payments: [{ personId: "p1", amountMinor: 9000 }],
+          date: "2026-01-01",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          splitMode: "equal",
+          splits: [
+            { personId: "p1", amountMinor: 4500 },
+            { personId: "p2", amountMinor: 4500 }
+          ]
+        }
+      ],
+      payments: [
+        {
+          id: "pay1",
+          fromPersonId: "p2",
+          toPersonId: "p1",
+          amountMinor: 1000,
+          date: "2026-01-02",
+          note: "Cash",
+          createdAt: "2026-01-02T00:00:00.000Z"
+        }
+      ]
+    };
+
+    expect(getPersonReferences("p1", ledger)).toEqual([
+      {
+        kind: "expense",
+        id: "e1",
+        label: "Dinner",
+        date: "2026-01-01",
+        roles: ["payer", "participant"]
+      },
+      {
+        kind: "payment",
+        id: "pay1",
+        label: "Bea → Ari",
+        date: "2026-01-02",
+        roles: ["receiver"]
+      }
+    ]);
+    expect(getPersonReferences("p3", ledger)).toEqual([]);
   });
 });

@@ -36,19 +36,66 @@ export function validatePersonName(name: string, people: Person[]) {
   return exists ? "That person already exists." : null;
 }
 
-export function canRemovePerson(personId: string, ledger: Ledger) {
-  const inExpenses = ledger.expenses.some(
-    (expense) =>
-      expense.payments.some((p) => p.personId === personId) ||
-      expense.splits.some((split) => split.personId === personId)
-  );
-  if (inExpenses) return false;
+export type PersonReference =
+  | {
+      kind: "expense";
+      id: string;
+      label: string;
+      date: string;
+      roles: Array<"payer" | "participant">;
+    }
+  | {
+      kind: "payment";
+      id: string;
+      label: string;
+      date: string;
+      roles: Array<"sender" | "receiver">;
+    };
 
-  const inPayments = ledger.payments.some(
-    (payment) =>
-      payment.fromPersonId === personId || payment.toPersonId === personId
-  );
-  return !inPayments;
+export function getPersonReferences(
+  personId: string,
+  ledger: Ledger
+): PersonReference[] {
+  const peopleById = new Map(ledger.people.map((person) => [person.id, person]));
+  const references: PersonReference[] = [];
+
+  for (const expense of ledger.expenses) {
+    const roles: Array<"payer" | "participant"> = [];
+    if (expense.payments.some((payment) => payment.personId === personId)) {
+      roles.push("payer");
+    }
+    if (expense.splits.some((split) => split.personId === personId)) {
+      roles.push("participant");
+    }
+    if (roles.length > 0) {
+      references.push({
+        kind: "expense",
+        id: expense.id,
+        label: expense.description,
+        date: expense.date,
+        roles
+      });
+    }
+  }
+
+  for (const payment of ledger.payments) {
+    const roles: Array<"sender" | "receiver"> = [];
+    if (payment.fromPersonId === personId) roles.push("sender");
+    if (payment.toPersonId === personId) roles.push("receiver");
+    if (roles.length > 0) {
+      const fromName = peopleById.get(payment.fromPersonId)?.name ?? "Unknown";
+      const toName = peopleById.get(payment.toPersonId)?.name ?? "Unknown";
+      references.push({
+        kind: "payment",
+        id: payment.id,
+        label: `${fromName} → ${toName}`,
+        date: payment.date,
+        roles
+      });
+    }
+  }
+
+  return references;
 }
 
 export function buildEqualSplits(
