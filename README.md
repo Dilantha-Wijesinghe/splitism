@@ -15,9 +15,11 @@ No account. No backend. No ads. Your data lives in your browser.
 - **Record expenses** with payer, amount, date, and description
 - **Multiple payers** — split the payment responsibility across several people
 - **Equal or exact splits** — divide evenly or specify each person's share
+- **Editable expenses** — update amounts, payers, dates, and participants without recreating an expense
 - **Balance overview** — see who owes what at a glance
 - **Settlement suggestions** — minimal set of payments to settle all debts
 - **Multi-currency** — USD, EUR, GBP, LKR, AUD, CAD, INR, JPY
+- **PDF reports** — download a clean expense breakdown, balances, payments, and final settlement
 - **CSV export/import** — back up and restore your full ledger
 - **Offline-first** — everything runs in the browser, no internet required after load
 - **Mobile-first** — designed for on-the-go use, works on desktop too
@@ -91,7 +93,7 @@ src/
 
 ## Data & Privacy
 
-All data is stored exclusively in your browser's `localStorage`. Nothing is sent to any server. Exporting a CSV is the only way to back up or transfer your data.
+All data is stored exclusively in your browser's `localStorage`. Nothing is sent to any server. PDF reports and CSV backups are generated locally in your browser.
 
 ## Contributing
 
